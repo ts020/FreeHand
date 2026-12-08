@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from fakes import FakeResponses, call, say
+from fakes import FakeAuth, FakeResponses, call, say
 from freehand import session
 
 
@@ -124,6 +124,27 @@ def test_initialize_validation_and_stdout(peers, tmp_path):
     sid = peer.new(tmp_path)
     assert (session.sessions_dir() / sid / "config.json").is_file()
     assert not json.loads((session.sessions_dir() / sid / "config.json").read_text())["project_instructions"]
+
+
+def test_session_model_selection(peers, tmp_path):
+    provider = FakeAuth()
+    try:
+        session.write_settings({"provider": "openai-responses", "api_base": provider.url + "/v1",
+                                "api_key_env": "ACP_TEST_KEY", "model": "offline"})
+        peer = peers()
+        peer.initialize()
+        params = {"cwd": str(tmp_path), "mcpServers": []}
+        opened = peer.request("session/new", params)
+        assert opened["models"]["currentModelId"] == "offline"
+        assert [m["modelId"] for m in opened["models"]["availableModels"]] == ["gpt-6.1-sol", "offline"]
+        sid = opened["sessionId"]
+        invalid = peer.send("session/set_model", {"sessionId": sid, "modelId": "internal-x"})
+        assert peer.response(invalid)["error"]["code"] == -32602
+        assert peer.request("session/set_model", {"sessionId": sid, "modelId": "gpt-6.1-sol"}) == {}
+        assert session.load_settings()["model"] == "offline"
+        assert peer.request("session/load", {**params, "sessionId": sid})["models"]["currentModelId"] == "gpt-6.1-sol"
+    finally:
+        provider.close()
 
 
 def test_prompt_bash_stream_and_reload(peers, tmp_path):

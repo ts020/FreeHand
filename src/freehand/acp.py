@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
-from freehand import __version__, acp_mcp, control, mcp, session
+from freehand import __version__, acp_mcp, control, mcp, session, ui
 from freehand.runtime.agent import image_part
 
 MAX_BYTES = 16 * 1024 * 1024
@@ -88,6 +88,7 @@ class Conversation:
         self.ctl, self.broker, self.write = ctl, broker, write
         self.lock = threading.RLock()
         self.active = False
+        self.models: list[str] = []
         self.cancelled = False
         self.cancel_done = threading.Event()
         self.cancel_done.set()
@@ -292,12 +293,21 @@ class Server:
             raise RpcError(-32600, "Initialize the connection first.")
         if method in ("session/new", "session/load"):
             return self.open(params, load=method == "session/load")
-        if method not in ("session/prompt", "session/cancel"):
+        if method not in ("session/prompt", "session/cancel", "session/set_model"):
             raise RpcError(-32601, "Method not found")
         sid = string(params, "sessionId")
         conv = self.sessions.get(sid)
         if conv is None:
             raise RpcError(-32602, "Unknown sessionId; create or load the session first.")
+        if method == "session/set_model":
+            model = string(params, "modelId")
+            if model not in conv.models:
+                raise RpcError(-32602, "Model is not available in this session.")
+            if conv.active:
+                raise RpcError(-32000, "Cannot switch models during a prompt.")
+            if model != conv.ctl.agent.cfg["model"]:
+                conv.ctl.configure("model", model, save_default=False)
+            return {}
         if method == "session/cancel":
             conv.cancel()
         else:
@@ -354,7 +364,18 @@ class Server:
                 ctl.suggestions.cancel()
             broker.close()
             raise
-        return {} if load else {"sessionId": directory.name}
+        current = ctl.agent.cfg["model"]
+        try:
+            offered = ui.offered_models(ctl.agent.cfg)
+        except Exception:
+            # A provider can serve prompts even when its model discovery endpoint is unavailable.
+            offered = []
+        conv.models = list(dict.fromkeys([*offered, current]))
+        result = {"models": {"currentModelId": current, "availableModels": [
+            {"modelId": model, "name": model} for model in conv.models]}}
+        if not load:
+            result["sessionId"] = directory.name
+        return result
 
     def close(self) -> None:
         for conv in self.sessions.values():

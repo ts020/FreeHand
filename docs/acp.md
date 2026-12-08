@@ -23,8 +23,9 @@ Set defaults through Freehand's normal configuration, or put per-process overrid
 freehand --provider openai-chat --api-base http://localhost:8000/v1 --model local-model acp
 ```
 
-Overrides apply to new sessions, not to global defaults or the configuration of a loaded session. ACP model/mode
-selectors are not exposed in this version. Clients launched outside a terminal may have a different `PATH` and
+Overrides apply to new sessions, not to global defaults or the configuration of a loaded session. ACP clients can select a model for an idle session using
+`session/set_model`. New and loaded sessions report the current model and available choices in `models`.
+When discovery is unavailable the current model remains selectable. Clients launched outside a terminal may have a different `PATH` and
 environment; use an absolute executable path and arrange for any required API-key environment variable to be
 inherited. Do not put keys in command-line arguments.
 
